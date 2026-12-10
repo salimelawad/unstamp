@@ -1,0 +1,5 @@
+We want to offer a website that photo owners can go and remove or bulk remove any sort of explicit or implicit watermark in the file metadata or an cryptographic pixel structure that might identify a photo as AI generated. The only exception is if there is a visible watermark, these we do not care about.
+
+The first step is to keep an updated folder of the research you have done on how different AI image editing and creation tools inject watermarks into the file. Once you have created and updated this research folder in research/, proceed and create the webapp that will be deployed in vercel as unstamp.vercel.app. This app allows users to upload 1 or more photos (up to 5 at a time) and remove the watermark in them. Cap the photo sizes to 100mb each, no more. 
+
+We also want to make sure to maximize SEO on the site to promote it.
