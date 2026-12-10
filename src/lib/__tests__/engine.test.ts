@@ -4,6 +4,13 @@ import {
   stripJpegMetadataLossless,
   stripPngMetadataLossless,
 } from "../binary-stripper.ts";
+import {
+  detectBrowserLocale,
+  fmt,
+  getLocaleDir,
+  LOCALE_OPTIONS,
+  TRANSLATIONS,
+} from "../i18n.ts";
 import { inspectImageBuffer } from "../inspector.ts";
 import {
   applyEdgePreservingSpectralClean,
@@ -203,4 +210,27 @@ test("Pixel disruption transforms maintain high visual fidelity (PSNR > 30 dB)",
   const spectral = applyEdgePreservingSpectralClean(warped, width, height, 0.3, 0.2);
   const psnrDeep = computePsnrDb(original, spectral);
   assert.ok(psnrDeep > 30, `Expected deep clean PSNR > 30 dB, got ${psnrDeep}`);
+});
+
+test("i18n dictionaries are complete across all 8 locales and browser detection works", () => {
+  assert.equal(LOCALE_OPTIONS.length, 8);
+  assert.equal(getLocaleDir("ar"), "rtl");
+  assert.equal(getLocaleDir("en"), "ltr");
+
+  assert.equal(detectBrowserLocale(["es-MX", "en-US"]), "es");
+  assert.equal(detectBrowserLocale(["ar-EG"]), "ar");
+  assert.equal(detectBrowserLocale(["zh-CN"]), "zh");
+  assert.equal(detectBrowserLocale(["ja-JP"]), "ja");
+  assert.equal(detectBrowserLocale(["xx-YY"]), "en");
+
+  assert.equal(fmt("Unstamp all ({count})", { count: 4 }), "Unstamp all (4)");
+
+  for (const opt of LOCALE_OPTIONS) {
+    const dict = TRANSLATIONS[opt.code];
+    assert.ok(dict, `Missing dictionary for ${opt.code}`);
+    assert.ok(dict.heroTitle.length > 0, `Empty heroTitle for ${opt.code}`);
+    assert.ok(dict.modes["metadata-only"].label.length > 0);
+    assert.ok(dict.modes.balanced.label.length > 0);
+    assert.ok(dict.modes.deep.label.length > 0);
+  }
 });

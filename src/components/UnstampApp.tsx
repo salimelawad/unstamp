@@ -4,6 +4,7 @@ import JSZip from "jszip";
 import {
   AlertCircle,
   Download,
+  Globe,
   Lock,
   Settings2,
   Shield,
@@ -20,6 +21,16 @@ import {
   CLEANING_MODES,
   OUTPUT_FORMATS,
 } from "@/lib/constants";
+import {
+  detectBrowserLocale,
+  fmt,
+  getLocaleDir,
+  isSupportedLocale,
+  LOCALE_OPTIONS,
+  LOCALE_STORAGE_KEY,
+  TRANSLATIONS,
+  type Locale,
+} from "@/lib/i18n";
 import type {
   CleanOptions,
   CleaningMode,
@@ -55,6 +66,7 @@ function isSupportedImageFile(file: File): boolean {
 }
 
 export function UnstampApp() {
+  const [locale, setLocale] = useState<Locale>("en");
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [mode, setMode] = useState<CleaningMode>("balanced");
   const [outputFormat, setOutputFormat] = useState<OutputFormat>("original");
@@ -70,6 +82,38 @@ export function UnstampApp() {
   const photosRef = useRef<PhotoItem[]>(photos);
   photosRef.current = photos;
 
+  const t = TRANSLATIONS[locale];
+  const dir = getLocaleDir(locale);
+
+  // Detect saved preference or browser language on client mount
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+      if (isSupportedLocale(saved)) {
+        setLocale(saved);
+        return;
+      }
+    } catch {
+      // Ignore storage access errors in private contexts
+    }
+    setLocale(detectBrowserLocale());
+  }, []);
+
+  // Sync <html lang="..." dir="..."> when locale changes
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = dir;
+  }, [locale, dir]);
+
+  const handleLocaleChange = useCallback((next: Locale) => {
+    setLocale(next);
+    try {
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       for (const p of photosRef.current) {
@@ -79,75 +123,78 @@ export function UnstampApp() {
     };
   }, []);
 
-  const addFiles = useCallback((incoming: FileList | File[]) => {
-    const fileArray = Array.from(incoming);
-    if (fileArray.length === 0) return;
+  const addFiles = useCallback(
+    (incoming: FileList | File[]) => {
+      const fileArray = Array.from(incoming);
+      if (fileArray.length === 0) return;
 
-    const nextAlerts: string[] = [];
-    const accepted: File[] = [];
+      const nextAlerts: string[] = [];
+      const accepted: File[] = [];
 
-    for (const file of fileArray) {
-      if (!isSupportedImageFile(file)) {
-        nextAlerts.push(`"${file.name}" was skipped — not a supported image.`);
-        continue;
+      for (const file of fileArray) {
+        if (!isSupportedImageFile(file)) {
+          nextAlerts.push(fmt(t.alertUnsupported, { name: file.name }));
+          continue;
+        }
+        if (file.size === 0) {
+          nextAlerts.push(fmt(t.alertEmpty, { name: file.name }));
+          continue;
+        }
+        accepted.push(file);
       }
-      if (file.size === 0) {
-        nextAlerts.push(`"${file.name}" was skipped — file is empty.`);
-        continue;
+
+      setAlerts(nextAlerts);
+      if (accepted.length === 0) return;
+
+      const newItems: PhotoItem[] = accepted.map((file) => ({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        status: "inspecting",
+        progress: 0,
+      }));
+
+      setPhotos((prev) => [...prev, ...newItems]);
+
+      for (const item of newItems) {
+        inspectImageFile(item.file)
+          .then((report) => {
+            setPhotos((prev) =>
+              prev.map((p) =>
+                p.id === item.id
+                  ? { ...p, status: "ready", inspection: report }
+                  : p
+              )
+            );
+          })
+          .catch(() => {
+            setPhotos((prev) =>
+              prev.map((p) =>
+                p.id === item.id
+                  ? {
+                      ...p,
+                      status: "ready",
+                      inspection: {
+                        format: "unknown",
+                        fileSizeBytes: item.file.size,
+                        c2paDetected: false,
+                        iptcAiTagDetected: false,
+                        promptMetadataDetected: false,
+                        stealthAlphaDetected: false,
+                        trailingBytes: 0,
+                        totalMetadataBytes: 0,
+                        providerHints: [],
+                        markers: [],
+                      },
+                    }
+                  : p
+              )
+            );
+          });
       }
-      accepted.push(file);
-    }
-
-    setAlerts(nextAlerts);
-    if (accepted.length === 0) return;
-
-    const newItems: PhotoItem[] = accepted.map((file) => ({
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-      file,
-      previewUrl: URL.createObjectURL(file),
-      status: "inspecting",
-      progress: 0,
-    }));
-
-    setPhotos((prev) => [...prev, ...newItems]);
-
-    for (const item of newItems) {
-      inspectImageFile(item.file)
-        .then((report) => {
-          setPhotos((prev) =>
-            prev.map((p) =>
-              p.id === item.id
-                ? { ...p, status: "ready", inspection: report }
-                : p
-            )
-          );
-        })
-        .catch(() => {
-          setPhotos((prev) =>
-            prev.map((p) =>
-              p.id === item.id
-                ? {
-                    ...p,
-                    status: "ready",
-                    inspection: {
-                      format: "unknown",
-                      fileSizeBytes: item.file.size,
-                      c2paDetected: false,
-                      iptcAiTagDetected: false,
-                      promptMetadataDetected: false,
-                      stealthAlphaDetected: false,
-                      trailingBytes: 0,
-                      totalMetadataBytes: 0,
-                      providerHints: [],
-                      markers: [],
-                    },
-                  }
-                : p
-            )
-          );
-        });
-    }
-  }, []);
+    },
+    [t.alertEmpty, t.alertUnsupported]
+  );
 
   useEffect(() => {
     const handlePaste = (event: ClipboardEvent) => {
@@ -190,7 +237,7 @@ export function UnstampApp() {
             ...p,
             status: "processing",
             progress: 8,
-            progressLabel: "Processing…",
+            progressLabel: t.cleaningButton,
             error: undefined,
             cleanedResult: undefined,
             cleanedPreviewUrl: undefined,
@@ -223,7 +270,7 @@ export function UnstampApp() {
                   ...p,
                   status: "cleaned",
                   progress: 100,
-                  progressLabel: "Clean",
+                  progressLabel: t.cleanBadge,
                   cleanedResult: result,
                   cleanedPreviewUrl: cleanedUrl,
                 }
@@ -242,7 +289,7 @@ export function UnstampApp() {
         );
       }
     },
-    [cleanOptions]
+    [cleanOptions, t.cleanBadge, t.cleaningButton]
   );
 
   const handleCleanAll = useCallback(async () => {
@@ -338,8 +385,6 @@ export function UnstampApp() {
     }
   }, []);
 
-  const selectedModeMeta =
-    CLEANING_MODES.find((m) => m.id === mode) ?? CLEANING_MODES[1];
   const cleanedCount = photos.filter((p) => p.status === "cleaned").length;
   const anyInspecting = photos.some((p) => p.status === "inspecting");
   const anyProcessing =
@@ -347,10 +392,10 @@ export function UnstampApp() {
   const comparingItem = photos.find((p) => p.id === comparingId) ?? null;
 
   return (
-    <div className="min-h-screen">
+    <div dir={dir} className="min-h-screen">
       {/* Minimal Header */}
       <header className="border-b border-zinc-200/80 bg-white/80 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#090b10]/80">
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-2">
             <Shield className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
             <span className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
@@ -358,10 +403,29 @@ export function UnstampApp() {
             </span>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
-            <Lock className="h-3 w-3" />
-            Runs locally · Zero uploads
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 sm:inline-flex dark:bg-emerald-500/10 dark:text-emerald-300">
+              <Lock className="h-3 w-3" />
+              {t.privacyBadge}
+            </span>
+
+            {/* Compact Language Switcher */}
+            <label className="relative inline-flex items-center">
+              <Globe className="pointer-events-none absolute start-2.5 h-3.5 w-3.5 text-zinc-400" />
+              <select
+                value={locale}
+                onChange={(e) => handleLocaleChange(e.target.value as Locale)}
+                aria-label={t.languageLabel}
+                className="cursor-pointer appearance-none rounded-lg border border-zinc-200 bg-white py-1 ps-7 pe-3 text-xs font-medium text-zinc-700 outline-none transition hover:border-zinc-300 focus:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700"
+              >
+                {LOCALE_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
       </header>
 
@@ -369,11 +433,10 @@ export function UnstampApp() {
         {/* Clean Hero */}
         <section className="text-center">
           <h1 className="text-2xl font-bold tracking-tight text-zinc-900 sm:text-3xl dark:text-white">
-            Remove hidden AI watermarks
+            {t.heroTitle}
           </h1>
           <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-            Strip C2PA Content Credentials, metadata, and invisible pixel
-            watermarks privately in your browser.
+            {t.heroSubtitle}
           </p>
         </section>
 
@@ -404,7 +467,7 @@ export function UnstampApp() {
                 fileInputRef.current?.click();
               }
             }}
-            aria-label="Upload photos to clean"
+            aria-label={t.dropzoneAria}
             className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition ${
               isDragging
                 ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-500/10"
@@ -427,10 +490,10 @@ export function UnstampApp() {
 
             <Upload className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
             <p className="mt-3 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-              Drop photos here, click to browse, or paste
+              {t.dropzoneTitle}
             </p>
             <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              Any number of photos · Any size · JPEG, PNG, WebP, AVIF
+              {t.dropzoneSubtitle}
             </p>
           </div>
 
@@ -449,11 +512,10 @@ export function UnstampApp() {
         {/* Compact Control Bar */}
         <section className="mt-5 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800/90 dark:bg-[#0e121b]">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            {/* Segmented Mode Picker */}
             <div
               className="inline-grid grid-cols-3 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-900"
               role="radiogroup"
-              aria-label="Cleaning mode"
+              aria-label={t.optionsButton}
             >
               {CLEANING_MODES.map((m) => {
                 const selected = mode === m.id;
@@ -470,13 +532,12 @@ export function UnstampApp() {
                         : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
                     }`}
                   >
-                    {m.label}
+                    {t.modes[m.id].label}
                   </button>
                 );
               })}
             </div>
 
-            {/* Primary Actions */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -488,7 +549,7 @@ export function UnstampApp() {
                 }`}
               >
                 <Settings2 className="h-3.5 w-3.5" />
-                Options
+                {t.optionsButton}
               </button>
 
               {cleanedCount > 0 && (
@@ -500,10 +561,10 @@ export function UnstampApp() {
                 >
                   <Download className="h-3.5 w-3.5" />
                   {isZipping
-                    ? "Zipping…"
+                    ? t.zippingButton
                     : cleanedCount === 1
-                      ? "Download"
-                      : `Download all (${cleanedCount})`}
+                      ? t.downloadButton
+                      : fmt(t.downloadAllButton, { count: cleanedCount })}
                 </button>
               )}
 
@@ -515,23 +576,22 @@ export function UnstampApp() {
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {anyProcessing
-                  ? "Cleaning…"
+                  ? t.cleaningButton
                   : photos.length > 1
-                    ? `Unstamp all (${photos.length})`
-                    : "Unstamp"}
+                    ? fmt(t.unstampAllButton, { count: photos.length })
+                    : t.unstampButton}
               </button>
             </div>
           </div>
 
           <p className="mt-2.5 text-xs text-zinc-500 dark:text-zinc-400">
-            {selectedModeMeta.shortDesc}
+            {t.modes[mode].desc}
           </p>
 
-          {/* Optional Export Settings */}
           {showOptions && (
             <div className="mt-3.5 flex flex-wrap items-center gap-5 border-t border-zinc-100 pt-3.5 dark:border-zinc-800/80">
               <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
-                <span>Format</span>
+                <span>{t.formatLabel}</span>
                 <select
                   value={outputFormat}
                   onChange={(e) =>
@@ -539,9 +599,11 @@ export function UnstampApp() {
                   }
                   className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-900 outline-none focus:border-emerald-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
                 >
-                  {OUTPUT_FORMATS.map((fmt) => (
-                    <option key={fmt.id} value={fmt.id}>
-                      {fmt.label}
+                  {OUTPUT_FORMATS.map((fmtOpt) => (
+                    <option key={fmtOpt.id} value={fmtOpt.id}>
+                      {fmtOpt.id === "original"
+                        ? t.originalFormat
+                        : fmtOpt.label}
                     </option>
                   ))}
                 </select>
@@ -549,7 +611,7 @@ export function UnstampApp() {
 
               {mode !== "metadata-only" && (
                 <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
-                  <span>Quality</span>
+                  <span>{t.qualityLabel}</span>
                   <input
                     type="range"
                     min={75}
@@ -572,8 +634,12 @@ export function UnstampApp() {
           <section className="mt-5 space-y-2.5">
             <div className="flex items-center justify-between px-1 text-xs text-zinc-500 dark:text-zinc-400">
               <span>
-                {photos.length} {photos.length === 1 ? "photo" : "photos"}
-                {cleanedCount > 0 ? ` · ${cleanedCount} clean` : ""}
+                {photos.length === 1
+                  ? t.queueCountSingle
+                  : fmt(t.queueCountPlural, { count: photos.length })}
+                {cleanedCount > 0
+                  ? ` · ${fmt(t.queueCleanCount, { count: cleanedCount })}`
+                  : ""}
               </span>
               <button
                 type="button"
@@ -581,7 +647,7 @@ export function UnstampApp() {
                 disabled={anyProcessing}
                 className="text-zinc-500 transition hover:text-zinc-900 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-zinc-200"
               >
-                Clear all
+                {t.clearAllButton}
               </button>
             </div>
 
@@ -589,6 +655,7 @@ export function UnstampApp() {
               <PhotoCard
                 key={item.id}
                 item={item}
+                t={t}
                 onRemove={handleRemove}
                 onCleanSingle={runCleanOnPhoto}
                 onDownload={handleDownloadSingle}
@@ -600,12 +667,12 @@ export function UnstampApp() {
         )}
 
         {/* Collapsible Research / How It Works */}
-        <ResearchSection />
+        <ResearchSection t={t} />
 
         {/* Footer */}
         <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/80 pt-5 text-xs text-zinc-500 dark:border-zinc-800/80 dark:text-zinc-400">
           <p>
-            Created by{" "}
+            {t.createdBy}{" "}
             <a
               href="https://github.com/salimelawad"
               target="_blank"
@@ -619,6 +686,7 @@ export function UnstampApp() {
             href="https://github.com/salimelawad/unstamp"
             target="_blank"
             rel="noopener noreferrer"
+            dir="ltr"
             className="inline-flex items-center gap-1.5 font-medium text-zinc-600 transition hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
             <svg
@@ -635,6 +703,7 @@ export function UnstampApp() {
 
       <CompareModal
         item={comparingItem}
+        t={t}
         onClose={() => setComparingId(null)}
         onDownload={handleDownloadSingle}
       />

@@ -7,6 +7,7 @@
 - **100% Client-Side Privacy:** All binary container parsing, metadata stripping, pixel resampling, and ZIP packaging run locally in your browser via Web Workers (`OffscreenCanvas`). Photos never leave your device.
 - **Unlimited Bulk Processing:** Upload any number of photos of any size via drag-and-drop, file picker, or clipboard paste (`Ctrl+V`). Everything runs in your own browser memory with zero server compute or bandwidth limits.
 - **Automatic Light & Dark Theme:** Follows the user's system `prefers-color-scheme` automatically.
+- **Multi-Language Support (8 Languages + RTL):** Auto-detects browser language with instant switching between English, Spanish, Arabic (RTL), French, German, Portuguese, Japanese, and Simplified Chinese.
 - **Deep Forensic Pre-Inspection:** Detects C2PA / Content Credentials (`APP11`, `caBX`, RIFF/BMFF JUMBF boxes), IPTC `DigitalSourceType` (`trainedAlgorithmicMedia`), EXIF/XMP/Photoshop IRB metadata, ComfyUI/A1111/InvokeAI/Midjourney PNG chunks, NovelAI stealth alpha-channel LSB payloads, and post-EOF trailing bytes.
 - **Three Cleaning Modes:**
   1. **Metadata & C2PA Strip (Lossless / Clean):** Lossless binary container stripping for JPEG/PNG or clean raster re-encode.
